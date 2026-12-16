@@ -60,3 +60,27 @@ Toutes les heures sont celles de Paris, le 16 décembre 2026.
 5. **La victoire** : l'œil se ferme, flash bleu.
 6. **Le avant/après le plus impressionnant** : la capture du test à vide (`01`) puis la capture du moment wow (`06`).
 7. **Le bug le plus drôle** : la planche des 14 écrans « INTRUSION » (`bug-fast-mode.png`), avec l'explication du testeur trop lent.
+
+## Soirée : passage en 3D (19 h 20 – 20 h 40 environ)
+
+**Pourquoi** : retour d'edmond sur la 2D (« le jeu est nul, loin de la 3D »), et son trop fort (corrigé : -16 dB).
+
+**Ce qui a été étudié** : les jeux navigateur faits par des IA (GPT-6.3 Astra, Fable…) impressionnent par un style cohérent, la lumière et les shaders, un filtre de post-traitement (bloom) et des tests visuels automatiques. Pas par des modèles 3D détaillés.
+
+**Ce qui a été fait** (la logique du jeu n'a pas bougé, seule la vue change) :
+- Salle de serveurs néon : baies avec LED qui clignotent (shader), mur de données rouge au fond, poussière lumineuse, brouillard, bloom.
+- Portail de l'IA avec un œil géant en 3D qui suit tes placements et s'affole pendant le scan.
+- Défenses et ennemis modélisés en code (primitives + matériaux émissifs), traînées de particules, effets Effekseer en 3D.
+- Boss : œil géant avec anneaux et pointes. Au moment wow, le jeu passe au ralenti 1,2 s pendant que la colonne bascule.
+- Toucher en 3D : un rayon part du doigt jusqu'au sol pour trouver la case.
+- Ressources gratuites : texture métal Poly Haven (CC0), police Orbitron (OFL). Détail dans assets/CREDITS.md. Le jeu ne pèse que ~0,3 Mo de plus.
+
+**Bugs absurdes** :
+- Les barres lumineuses du plafond traversaient l'écran comme des lasers géants : la caméra était… au-dessus du plafond. Plafond supprimé.
+- Tout le néon devenait blanc : trop d'intensité, le tonemap ACES « brûle » les couleurs. Intensités divisées par 2 à 3.
+- Les tourelles étaient invisibles : métal sombre dans une salle sombre. Ajout d'une lumière de face et de liserés bleus.
+- Le ciel de nuit Poly Haven testé en fond montrait… un immeuble de Berlin en plein jeu. Retiré.
+
+**Coupé** : Kenney (le site bloque les téléchargements automatiques), ombres en temps réel (trop lourd pour l'iPhone).
+
+**Plans à filmer en plus** : le menu (l'œil géant au fond du couloir), la caméra qui tremble au moment wow, le ralenti quand la colonne bascule.
