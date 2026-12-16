@@ -124,9 +124,16 @@ var players: Array[AudioStreamPlayer] = []
 var font: Font
 var debug_rich := false
 var debug_boss := false
+var use3d := true
+var debug_demo := false
+var view3d = null
+var base_ts := 1.0
+var slowmo := 0.0
 
 func _ready() -> void:
-	font = ThemeDB.fallback_font
+	var orb: FontFile = load("res://assets/font/Orbitron.ttf")
+	orb.fallbacks = [ThemeDB.fallback_font]
+	font = orb
 	for n in ["place", "shot", "hit", "collect", "hijack", "purge", "alarm", "scan", "core", "win", "lose", "wave"]:
 		sfx[n] = load("res://sfx/%s.wav" % n)
 	for i in 10:
@@ -138,11 +145,18 @@ func _ready() -> void:
 	if OS.has_feature("web"):
 		var h := str(JavaScriptBridge.eval("window.location.hash", true))
 		if h.contains("fast"):
+			base_ts = 4.0
 			Engine.time_scale = 4.0
+		use3d = not h.contains("2d")
 		debug_rich = h.contains("rich")
 		debug_boss = h.contains("boss")
+		debug_demo = h.contains("demo")
 	get_viewport().size_changed.connect(_layout)
 	_layout()
+	if use3d:
+		view3d = load("res://game/view3d.gd").new()
+		add_child(view3d)
+		view3d.setup(self)
 
 var vscale := 1.0
 var vox := 0.0
@@ -186,7 +200,19 @@ func cell_at(p: Vector2) -> Vector2i:
 		return Vector2i(-1, -1)
 	return Vector2i(int((p.x - grid_x) / cell_w), int((p.y - grid_top) / cell_h))
 
+func grid_cell(p: Vector2) -> Vector2i:
+	if use3d:
+		return cell_at(view3d.screen_to_logic(p))
+	return cell_at(p)
+
+## position écran (coordonnées de dessin) d'un point logique du jeu
+func scr(p: Vector2, h := 0.0) -> Vector2:
+	return view3d.to_screen(p, h) if use3d else p
+
 func burst(p: Vector2, big := false, ring := false) -> void:
+	if use3d:
+		view3d.burst(p, big, ring)
+		return
 	var em := EffekseerEmitter2D.new()
 	em.effect = fx_ring if ring else fx_burst
 	em.position = Vector2(vox, 0) + p * vscale
@@ -219,6 +245,22 @@ func start_game() -> void:
 	stats = {"kills": 0, "hijacks": 0, "purges": 0}
 	boss_beam_col = -1
 	play("wave")
+	if debug_demo:
+		# disposition de démonstration (tests visuels et plans de la vidéo)
+		var lay := {Vector2i(0, 6): "gen", Vector2i(1, 6): "gen", Vector2i(3, 6): "gen", Vector2i(4, 6): "gen",
+			Vector2i(0, 5): "turret", Vector2i(1, 5): "turret", Vector2i(2, 5): "turret", Vector2i(3, 5): "turret", Vector2i(4, 5): "turret",
+			Vector2i(2, 6): "probe", Vector2i(1, 3): "wall", Vector2i(2, 3): "wall", Vector2i(3, 3): "wall", Vector2i(0, 4): "lure", Vector2i(4, 4): "turret"}
+		for c in lay:
+			var df := Defense.new()
+			df.kind = lay[c]
+			df.c = c.x
+			df.r = c.y
+			df.maxhp = DEF[df.kind]["hp"]
+			df.hp = df.maxhp
+			df.born = t
+			df.cd = 1.0
+			defs[c] = df
+		placed_any = true
 
 func next_wave() -> void:
 	wave += 1
@@ -383,7 +425,8 @@ func _press(p: Vector2) -> void:
 		return
 	# paquets d'énergie
 	for pk in packets:
-		if pk.pos.distance_to(p) < 52:
+		var pp: Vector2 = view3d.world_to_screen(view3d.packet_pos(pk)) if use3d else pk.pos
+		if pp.distance_to(p) < (64 if use3d else 52):
 			energy += pk.value
 			pk.life = -1.0
 			play("collect", -3.0)
@@ -395,7 +438,7 @@ func _press(p: Vector2) -> void:
 		drag_kind = CARD_ORDER[i]
 		drag_from = Vector2i(-1, -1)
 		return
-	var c := cell_at(p)
+	var c := grid_cell(p)
 	if c.x >= 0 and defs.has(c):
 		var df: Defense = defs[c]
 		if df.hijacked:
@@ -413,7 +456,7 @@ func _release(p: Vector2) -> void:
 	if state != State.PLAY or drag_kind == "":
 		drag_kind = ""
 		return
-	var c := cell_at(p)
+	var c := grid_cell(p)
 	if drag_from.x >= 0:
 		# déplacer hors de la grille = recycler
 		if c.x < 0 and defs.has(drag_from):
@@ -462,6 +505,9 @@ func _hijack(df: Defense) -> void:
 
 # ---------------------------------------------------------------- update
 func _process(delta: float) -> void:
+	if slowmo > 0.0:
+		slowmo -= delta / Engine.time_scale
+		Engine.time_scale = base_ts * (0.3 if slowmo > 0.0 else 1.0)
 	t += delta
 	shake = max(0.0, shake - delta)
 	flash_screen = max(0.0, flash_screen - delta)
@@ -543,6 +589,7 @@ func _update_boss(dt: float) -> void:
 					_hijack(df)
 					n += 1
 			if n > 0:
+				slowmo = 1.2
 				shake = 0.8
 				flash_screen = 0.5
 				play("alarm", -2.0)
@@ -817,9 +864,13 @@ func _draw() -> void:
 	var off := Vector2.ZERO
 	if shake > 0.0:
 		off = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * 14.0 * shake
-	draw_rect(Rect2(Vector2.ZERO, get_viewport_rect().size), Color(0, 0, 0))
-	draw_set_transform(Vector2(vox, 0) + off * vscale, 0.0, Vector2.ONE * vscale)
-	draw_rect(Rect2(-50, -50, W + 100, H + 100), BG)
+	if use3d:
+		off = Vector2.ZERO
+		draw_set_transform(Vector2(vox, 0), 0.0, Vector2.ONE * vscale)
+	else:
+		draw_rect(Rect2(Vector2.ZERO, get_viewport_rect().size), Color(0, 0, 0))
+		draw_set_transform(Vector2(vox, 0) + off * vscale, 0.0, Vector2.ONE * vscale)
+		draw_rect(Rect2(-50, -50, W + 100, H + 100), BG)
 	match state:
 		State.MENU:
 			_draw_menu()
@@ -850,12 +901,22 @@ func _draw_eye(c: Vector2, r: float, open: float, look: Vector2, angry := 0.0) -
 	draw_circle(iris, r * 0.22 * min(1.0, open * 1.5), Color(0, 0, 0))
 	draw_circle(iris + Vector2(-r * 0.15, -r * 0.15), r * 0.07, Color(1, 1, 1, 0.7))
 
+## dégradé vertical (pour lire le texte par-dessus la 3D)
+func shade(y0: float, y1: float, a0: float, a1: float) -> void:
+	var c0 := Color(0.0, 0.01, 0.03, a0)
+	var c1 := Color(0.0, 0.01, 0.03, a1)
+	draw_polygon(PackedVector2Array([Vector2(-400, y0), Vector2(W + 400, y0), Vector2(W + 400, y1), Vector2(-400, y1)]), PackedColorArray([c0, c0, c1, c1]))
+
 func _draw_menu() -> void:
-	_draw_lanes(0.4)
-	for i in 6:
-		var y := fmod(t * 90.0 + i * 260.0, H)
-		glow(Vector2(col_x(i % COLS), y), 10, RED, 0.7)
-	_draw_eye(Vector2(W / 2, H * 0.24), 80, 1.0, Vector2(W / 2 + sin(t) * 300, H))
+	if use3d:
+		shade(H * 0.36, H * 0.5, 0.0, 0.75)
+		shade(H * 0.5, H + 50, 0.75, 0.9)
+	else:
+		_draw_lanes(0.4)
+		for i in 6:
+			var y := fmod(t * 90.0 + i * 260.0, H)
+			glow(Vector2(col_x(i % COLS), y), 10, RED, 0.7)
+		_draw_eye(Vector2(W / 2, H * 0.24), 80, 1.0, Vector2(W / 2 + sin(t) * 300, H))
 	text("PARE-FEU", Vector2(W / 2, H * 0.42), 96, Color(0.85, 0.95, 1.0))
 	text("défends le cœur contre l'IA", Vector2(W / 2, H * 0.47), 30, Color(BLUE, 0.8))
 	var bc := Vector2(W / 2, H * 0.62)
@@ -865,7 +926,8 @@ func _draw_menu() -> void:
 	draw_colored_polygon(PackedVector2Array([bc + Vector2(-28, -42), bc + Vector2(-28, 42), bc + Vector2(44, 0)]), Color(0.85, 0.95, 1.0))
 	if best > 0:
 		text("record %d" % best, Vector2(W / 2, H * 0.78), 30, Color(1, 1, 1, 0.5))
-	_draw_core(H * 0.88, 3)
+	if not use3d:
+		_draw_core(H * 0.88, 3)
 
 func _draw_lanes(a: float) -> void:
 	for c in COLS + 1:
@@ -887,6 +949,9 @@ func _draw_core(y: float, sh: int) -> void:
 			draw_circle(p, 12, Color(RED, 0.5))
 
 func _draw_game() -> void:
+	if use3d:
+		_draw_game_3d()
+		return
 	_draw_lanes(1.0)
 	# scan de l'IA avant chaque vague
 	if state == State.PLAY and phase == "scan":
@@ -944,6 +1009,9 @@ func _draw_game() -> void:
 	else:
 		draw_line(ec, Vector2(b.x, b.y), Color(RED, 0.25), 3.0)
 		_draw_eye(ec, 40, 1.0, Vector2(b.x, b.y))
+	_draw_hud()
+
+func _draw_hud() -> void:
 	# énergie
 	draw_colored_polygon(PackedVector2Array([Vector2(48, 92), Vector2(30, 122), Vector2(44, 122), Vector2(38, 148), Vector2(60, 112), Vector2(46, 112), Vector2(54, 92)]), Color(1.0, 0.85, 0.3))
 	text(str(energy), Vector2(72, 136), 44, Color(1.0, 0.9, 0.5), HORIZONTAL_ALIGNMENT_LEFT)
@@ -959,6 +1027,41 @@ func _draw_game() -> void:
 	if state == State.PLAY:
 		_draw_cards()
 		_draw_tutorial()
+
+func _bar(p: Vector2, w: float, k: float, c: Color) -> void:
+	draw_rect(Rect2(p.x - w / 2, p.y, w, 6), Color(0, 0, 0, 0.7))
+	draw_rect(Rect2(p.x - w / 2, p.y, w * clampf(k, 0.0, 1.0), 6), c)
+
+func _draw_game_3d() -> void:
+	shade(-50, 200, 0.85, 0.0)
+	if state == State.PLAY:
+		shade(card_y - 60, H + 50, 0.0, 0.9)
+	# défenses : vie, indice de purge
+	for k in defs:
+		var df: Defense = defs[k]
+		var p := scr(Vector2(col_x(df.c), row_y(df.r)), 0.0)
+		var col: Color = RED if df.hijacked else DEF[df.kind]["col"]
+		if df.hijacked and state == State.PLAY:
+			var q := scr(Vector2(col_x(df.c), row_y(df.r)), 0.5)
+			var kk := fmod(t * 1.5 + df.c * 0.3, 1.0)
+			draw_arc(q, 30 + 40 * kk, 0, TAU, 24, Color(1, 1, 1, 0.7 * (1.0 - kk)), 3.0)
+			text("25", q + Vector2(34, -24), 24, Color(1, 0.9, 0.5, 0.95))
+		if df.hp < df.maxhp:
+			_bar(p + Vector2(0, 18), 70, df.hp / df.maxhp, col)
+	# liens entre agents coordonnés
+	for e in enemies:
+		if e.group >= 0 and e.is_node:
+			for o in enemies:
+				if o.group == e.group and o != e:
+					draw_line(scr(Vector2(e.x, e.y), 0.35), scr(Vector2(o.x, o.y), 0.35), Color(1, 0.4, 0.5, 0.6 + 0.3 * sin(t * 8)), 3.0)
+	for e in enemies:
+		if e.boss:
+			var bp := scr(Vector2(e.x, e.y), 2.4)
+			_bar(bp, 200, e.hp / e.maxhp, RED)
+		elif e.hp < e.maxhp:
+			var ep := scr(Vector2(e.x, e.y), 0.75)
+			_bar(ep, 44, e.hp / e.maxhp, EN[e.kind]["col"])
+	_draw_hud()
 
 func _draw_def_shape(kind: String, p: Vector2, s: float, col: Color, hij := false) -> void:
 	match kind:
@@ -1054,13 +1157,15 @@ func _draw_cards() -> void:
 		var ok := energy >= cost
 		var r := Rect2(i * cw + 8, card_y, cw - 16, 132)
 		var col: Color = DEF[kind]["col"]
+		if use3d:
+			draw_rect(r, Color(0.01, 0.02, 0.05, 0.75))
 		draw_rect(r, Color(col, 0.12 if ok else 0.04))
 		draw_rect(r, Color(col, 0.7 if ok else 0.2), false, 3.0)
 		_draw_def_shape(kind, r.get_center() - Vector2(0, 16), 90, Color(col, 1.0 if ok else 0.3))
 		text(str(cost), Vector2(r.get_center().x, card_y + 122), 28, Color(1, 0.9, 0.5, 1.0 if ok else 0.4))
 	if drag_kind != "":
-		var c := cell_at(drag_pos)
-		if c.x >= 0 and drag_from.x < 0:
+		var c := grid_cell(drag_pos)
+		if c.x >= 0 and drag_from.x < 0 and not use3d:
 			var free := not defs.has(c)
 			draw_rect(Rect2(grid_x + c.x * cell_w, grid_top + c.y * cell_h, cell_w, cell_h), Color(BLUE if free else RED, 0.2))
 		if drag_from.x >= 0 and c.x < 0:
@@ -1074,7 +1179,7 @@ func _draw_tutorial() -> void:
 	if k > 1.0:
 		return
 	var a := Vector2(W / CARD_ORDER.size() * 1.5, card_y + 60)
-	var b := Vector2(col_x(2), row_y(ROWS - 2))
+	var b := scr(Vector2(col_x(2), row_y(ROWS - 2)))
 	var p := a.lerp(b, ease(k, -2.0))
 	draw_circle(p, 26, Color(1, 1, 1, 0.25))
 	draw_circle(p, 14, Color(1, 1, 1, 0.8))
