@@ -134,6 +134,7 @@ func _ready() -> void:
 		add_child(p)
 		players.append(p)
 	_load_best()
+	AudioServer.set_bus_volume_db(0, -16.0)
 	if OS.has_feature("web"):
 		var h := str(JavaScriptBridge.eval("window.location.hash", true))
 		if h.contains("fast"):
@@ -634,7 +635,7 @@ func _fire(df: Defense, down: bool) -> void:
 	b.down = down
 	b.dmg = 15.0 if down else 20.0
 	bolts.append(b)
-	play("shot", -10.0)
+	play("shot", -18.0)
 
 func _blocker(e: Enemy) -> Defense:
 	var front := e.y + e.rad
